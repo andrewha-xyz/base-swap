@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { useAccount, useChainId, useBalance, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { parseEther, parseUnits, formatEther, formatUnits } from 'viem'
-import { ConnectButton } from '@rainbow-me/rainbowkit'
 import { type SwapDirection, useSwapQuote } from '../hooks/useSwapQuote'
 import { CONTRACTS, TOKENS, SLIPPAGE_OPTIONS, DEFAULT_SLIPPAGE } from '../config'
+
+const cream = '#FFF5EB'
+const creamMuted = 'rgba(255,245,235,0.6)'
+const creamFaint = 'rgba(255,245,235,0.15)'
 
 const SIMPLE_SWAP_ABI = [
   {
@@ -37,13 +40,6 @@ const ERC20_ABI = [
     inputs: [{ name: 'spender', type: 'address' }, { name: 'amount', type: 'uint256' }],
     outputs: [{ name: '', type: 'bool' }],
   },
-  {
-    name: 'allowance',
-    type: 'function',
-    stateMutability: 'view',
-    inputs: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }],
-    outputs: [{ name: '', type: 'uint256' }],
-  },
 ] as const
 
 export default function SwapCard() {
@@ -52,7 +48,6 @@ export default function SwapCard() {
   const [direction, setDirection] = useState<SwapDirection>('ETH_TO_USDC')
   const [inputAmount, setInputAmount] = useState('')
   const [slippage, setSlippage] = useState(DEFAULT_SLIPPAGE)
-  const [customSlippage, setCustomSlippage] = useState('')
   const [showSlippage, setShowSlippage] = useState(false)
   const [txHash, setTxHash] = useState<`0x${string}` | null>(null)
 
@@ -62,7 +57,7 @@ export default function SwapCard() {
   const { data: ethBalance } = useBalance({ address })
   const { data: usdcBalance } = useBalance({ address, token: usdcAddress })
 
-  const { quote, loading: quoteLoading, error: quoteError } = useSwapQuote(direction, inputAmount)
+  const { quote, loading: quoteLoading } = useSwapQuote(direction, inputAmount)
 
   const { writeContractAsync } = useWriteContract()
   const { isLoading: isTxPending, isSuccess: isTxSuccess } = useWaitForTransactionReceipt({
@@ -72,7 +67,6 @@ export default function SwapCard() {
   const fromToken = direction === 'ETH_TO_USDC' ? 'ETH' : 'USDC'
   const toToken = direction === 'ETH_TO_USDC' ? 'USDC' : 'ETH'
   const fromBalance = direction === 'ETH_TO_USDC' ? ethBalance : usdcBalance
-  const activeSlippage = customSlippage ? parseFloat(customSlippage) : slippage
 
   const handleFlip = () => {
     setDirection(d => d === 'ETH_TO_USDC' ? 'USDC_TO_ETH' : 'ETH_TO_USDC')
@@ -82,7 +76,7 @@ export default function SwapCard() {
   const handleMax = () => {
     if (!fromBalance) return
     const val = direction === 'ETH_TO_USDC'
-      ? parseFloat(formatEther(fromBalance.value - parseEther('0.001'))).toFixed(6) // reserve gas
+      ? parseFloat(formatEther(fromBalance.value - parseEther('0.001'))).toFixed(6)
       : parseFloat(formatUnits(fromBalance.value, 6)).toFixed(2)
     setInputAmount(String(Math.max(0, parseFloat(val))))
   }
@@ -92,7 +86,7 @@ export default function SwapCard() {
 
     try {
       const quoteValue = parseFloat(quote)
-      const minOut = quoteValue * (1 - activeSlippage / 100)
+      const minOut = quoteValue * (1 - slippage / 100)
 
       if (direction === 'ETH_TO_USDC') {
         const ethIn = parseEther(inputAmount)
@@ -110,7 +104,6 @@ export default function SwapCard() {
         const usdcIn = parseUnits(inputAmount, 6)
         const minEth = parseEther(minOut.toFixed(18))
 
-        // Approve first
         await writeContractAsync({
           address: usdcAddress,
           abi: ERC20_ABI,
@@ -133,186 +126,142 @@ export default function SwapCard() {
 
   const canSwap = isConnected && inputAmount && parseFloat(inputAmount) > 0 && quote && !quoteLoading && !!contractAddress
 
-  const exchangeRate = quote && inputAmount && parseFloat(inputAmount) > 0
-    ? direction === 'ETH_TO_USDC'
-      ? `1 ETH = ${(parseFloat(quote) / parseFloat(inputAmount)).toFixed(2)} USDC`
-      : `1 USDC = ${(parseFloat(quote) / parseFloat(inputAmount)).toFixed(8)} ETH`
-    : null
-
   return (
-    <div className="w-full max-w-md mx-auto">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-semibold text-white">Swap</h1>
+    <div className="w-full max-w-sm mx-auto px-4">
+      {/* Slippage toggle */}
+      <div className="flex justify-end mb-6">
         <button
           onClick={() => setShowSlippage(!showSlippage)}
-          className="text-gray-400 hover:text-white transition-colors p-1"
-          title="Slippage settings"
+          className="text-sm font-light tracking-wide opacity-60 hover:opacity-100"
+          style={{ color: cream }}
         >
-          ⚙️
+          {slippage}% slippage
         </button>
       </div>
 
       {/* Slippage Settings */}
       {showSlippage && (
-        <div className="mb-4 p-4 bg-gray-800 rounded-xl border border-gray-700">
-          <p className="text-sm text-gray-400 mb-3">Slippage tolerance</p>
-          <div className="flex gap-2 flex-wrap">
-            {SLIPPAGE_OPTIONS.map(opt => (
-              <button
-                key={opt}
-                onClick={() => { setSlippage(opt); setCustomSlippage('') }}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                  slippage === opt && !customSlippage
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                }`}
-              >
-                {opt}%
-              </button>
-            ))}
-            <div className="flex items-center bg-gray-700 rounded-lg px-3 py-1.5">
-              <input
-                type="number"
-                placeholder="Custom"
-                value={customSlippage}
-                onChange={e => setCustomSlippage(e.target.value)}
-                className="w-16 bg-transparent text-sm text-white outline-none"
-              />
-              <span className="text-gray-400 text-sm">%</span>
-            </div>
-          </div>
+        <div className="mb-8 flex justify-center gap-3">
+          {SLIPPAGE_OPTIONS.map(opt => (
+            <button
+              key={opt}
+              onClick={() => setSlippage(opt)}
+              className="w-12 h-12 rounded-full font-light text-sm transition-all"
+              style={{
+                color: cream,
+                background: slippage === opt ? creamFaint : 'transparent',
+                border: `1px solid ${slippage === opt ? cream : creamMuted}`,
+              }}
+            >
+              {opt}%
+            </button>
+          ))}
         </div>
       )}
 
-      {/* Swap Card */}
-      <div className="bg-gray-900 rounded-2xl p-1 border border-gray-800">
-        {/* From Token */}
-        <div className="bg-gray-800 rounded-xl p-4 mb-1">
-          <div className="flex justify-between items-center mb-2">
-            <span className="text-sm text-gray-400">Sell</span>
-            {fromBalance && (
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-gray-400">
-                  Balance: {direction === 'ETH_TO_USDC'
-                    ? parseFloat(formatEther(fromBalance.value)).toFixed(4)
-                    : parseFloat(formatUnits(fromBalance.value, 6)).toFixed(2)
-                  }
-                </span>
-                <button
-                  onClick={handleMax}
-                  className="text-xs text-blue-400 hover:text-blue-300 font-medium"
-                >
-                  MAX
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            <input
-              type="number"
-              placeholder="0"
-              value={inputAmount}
-              onChange={e => setInputAmount(e.target.value)}
-              className="flex-1 bg-transparent text-3xl font-medium text-white outline-none placeholder-gray-600"
-            />
-            <div className="flex items-center gap-2 bg-gray-700 rounded-xl px-3 py-2">
-              <span className="text-white font-semibold">{fromToken}</span>
-            </div>
-          </div>
+      {/* From Token */}
+      <div className="mb-2">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-light tracking-widest uppercase opacity-60" style={{ color: cream }}>
+            sell
+          </span>
+          {fromBalance && (
+            <button
+              onClick={handleMax}
+              className="text-xs font-light opacity-60 hover:opacity-100"
+              style={{ color: cream }}
+            >
+              {direction === 'ETH_TO_USDC'
+                ? parseFloat(formatEther(fromBalance.value)).toFixed(4)
+                : parseFloat(formatUnits(fromBalance.value, 6)).toFixed(2)
+              } available
+            </button>
+          )}
         </div>
-
-        {/* Flip Button */}
-        <div className="flex justify-center -my-0.5 relative z-10">
-          <button
-            onClick={handleFlip}
-            className="bg-gray-800 hover:bg-gray-700 border-4 border-gray-900 text-gray-400 hover:text-white w-10 h-10 rounded-xl flex items-center justify-center transition-all"
-          >
-            ↕
-          </button>
-        </div>
-
-        {/* To Token */}
-        <div className="bg-gray-800 rounded-xl p-4 mt-1">
-          <div className="flex justify-between items-center mb-2">
-            <span className="text-sm text-gray-400">Buy</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="flex-1 text-3xl font-medium text-white">
-              {quoteLoading ? (
-                <span className="text-gray-500 animate-pulse">Fetching...</span>
-              ) : quote ? (
-                <span>{quote}</span>
-              ) : (
-                <span className="text-gray-600">0</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 bg-gray-700 rounded-xl px-3 py-2">
-              <span className="text-white font-semibold">{toToken}</span>
-            </div>
-          </div>
+        <div 
+          className="flex items-center rounded-2xl px-5 py-4"
+          style={{ background: creamFaint, border: `1px solid ${creamMuted}` }}
+        >
+          <input
+            type="number"
+            placeholder="0"
+            value={inputAmount}
+            onChange={e => setInputAmount(e.target.value)}
+            className="flex-1 min-w-0 bg-transparent text-3xl font-light tracking-tight outline-none placeholder-white/30"
+            style={{ color: cream }}
+          />
+          <span className="flex-shrink-0 text-lg font-light ml-4 opacity-80" style={{ color: cream }}>
+            {fromToken}
+          </span>
         </div>
       </div>
 
-      {/* Exchange Rate */}
-      {exchangeRate && (
-        <div className="mt-3 px-1 flex justify-between text-sm text-gray-500">
-          <span>{exchangeRate}</span>
-          <span className="text-gray-600">Slippage: {activeSlippage}%</span>
+      {/* Flip Button - Her-style minimal */}
+      <div className="flex justify-center my-4">
+        <button
+          onClick={handleFlip}
+          className="w-10 h-10 rounded-full flex items-center justify-center transition-all hover:scale-110"
+          style={{ border: `1px solid ${creamMuted}` }}
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke={cream} strokeWidth="1.5">
+            <path d="M8 2v12M4 10l4 4 4-4" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      {/* To Token */}
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-light tracking-widest uppercase opacity-60" style={{ color: cream }}>
+            buy
+          </span>
         </div>
-      )}
-
-      {/* Quote Error */}
-      {quoteError && (
-        <p className="mt-2 text-sm text-red-400 text-center">{quoteError}</p>
-      )}
-
-      {/* Contract not deployed warning */}
-      {isConnected && !contractAddress && (
-        <p className="mt-2 text-sm text-yellow-400 text-center">
-          Contract not deployed on this network yet
-        </p>
-      )}
+        <div 
+          className="flex items-center rounded-2xl px-5 py-4"
+          style={{ background: creamFaint, border: `1px solid ${creamMuted}` }}
+        >
+          <div className="flex-1 min-w-0 text-3xl font-light tracking-tight" style={{ color: cream }}>
+            {quoteLoading ? (
+              <span className="opacity-40">...</span>
+            ) : quote ? (
+              <span>{quote}</span>
+            ) : (
+              <span className="opacity-30">0</span>
+            )}
+          </div>
+          <span className="flex-shrink-0 text-lg font-light ml-4 opacity-80" style={{ color: cream }}>
+            {toToken}
+          </span>
+        </div>
+      </div>
 
       {/* Swap Button */}
-      <div className="mt-3">
-        {!isConnected ? (
-          <ConnectButton.Custom>
-            {({ openConnectModal }) => (
-              <button
-                onClick={openConnectModal}
-                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold py-4 rounded-2xl text-lg transition-colors"
-              >
-                Connect Wallet
-              </button>
-            )}
-          </ConnectButton.Custom>
-        ) : (
-          <button
-            onClick={handleSwap}
-            disabled={!canSwap || isTxPending}
-            className={`w-full font-semibold py-4 rounded-2xl text-lg transition-colors ${
-              canSwap && !isTxPending
-                ? 'bg-blue-600 hover:bg-blue-500 text-white'
-                : 'bg-gray-800 text-gray-500 cursor-not-allowed'
-            }`}
-          >
-            {isTxPending ? 'Confirming...' : !inputAmount ? 'Enter an amount' : !quote ? 'Fetching quote...' : !contractAddress ? 'Not available' : 'Swap'}
-          </button>
-        )}
-      </div>
+      <button
+        onClick={isConnected ? handleSwap : undefined}
+        disabled={isConnected && (!canSwap || isTxPending)}
+        className="w-full py-4 rounded-full font-light text-lg tracking-wide transition-all"
+        style={{
+          background: isConnected && canSwap && !isTxPending ? cream : 'transparent',
+          color: isConnected && canSwap && !isTxPending ? '#E8624A' : cream,
+          border: `1px solid ${cream}`,
+          opacity: isConnected && !canSwap && !isTxPending ? 0.4 : 1,
+        }}
+      >
+        {!isConnected ? 'connect wallet' : isTxPending ? 'confirming...' : !inputAmount ? 'enter amount' : 'swap'}
+      </button>
 
       {/* Tx Success */}
       {txHash && isTxSuccess && (
-        <div className="mt-4 p-3 bg-green-900/30 border border-green-700 rounded-xl text-center">
-          <p className="text-green-400 font-medium mb-1">Swap successful! 🎉</p>
+        <div className="mt-6 text-center">
+          <p className="font-light mb-2" style={{ color: cream }}>done ✓</p>
           <a
             href={`https://basescan.org/tx/${txHash}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-sm text-blue-400 hover:text-blue-300 break-all"
+            className="text-sm font-light opacity-60 hover:opacity-100 underline"
+            style={{ color: cream }}
           >
-            {txHash.slice(0, 20)}...{txHash.slice(-8)} ↗
+            view on basescan
           </a>
         </div>
       )}
